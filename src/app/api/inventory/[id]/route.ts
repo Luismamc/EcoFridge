@@ -1,38 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json(
-        { error: 'Base de datos no disponible' },
-        { status: 503 }
-      )
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { id } = await params
     const body = await request.json()
     const { consumed, quantity, expirationDate, location, consumedAs, recipeName } = body
 
-    const existing = await db.inventoryItem.findUnique({
-      where: { id },
+    // Solo se puede tocar un elemento del propio usuario
+    const existing = await db.inventoryItem.findFirst({
+      where: { id, userId },
       include: { product: true },
     })
 
@@ -78,6 +62,7 @@ export async function PATCH(
     if (consumed === true) {
       await db.consumptionLog.create({
         data: {
+          userId,
           productId: existing.productId,
           quantity: existing.quantity,
           consumedAs: consumedAs || 'individual',
@@ -103,18 +88,14 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json(
-        { error: 'Base de datos no disponible' },
-        { status: 503 }
-      )
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { id } = await params
 
-    const existing = await db.inventoryItem.findUnique({
-      where: { id },
+    const existing = await db.inventoryItem.findFirst({
+      where: { id, userId },
     })
 
     if (!existing) {

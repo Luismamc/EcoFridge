@@ -1,23 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 export async function GET(request: NextRequest) {
   try {
-    const db = await getDb()
-    if (!db) return NextResponse.json([])
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { searchParams } = new URL(request.url)
     const location = searchParams.get('location')
@@ -26,7 +14,7 @@ export async function GET(request: NextRequest) {
     const now = new Date()
     const twoDaysFromNow = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000)
 
-    const where: Record<string, unknown> = { consumed: false }
+    const where: Record<string, unknown> = { userId, consumed: false }
 
     if (location && ['fridge', 'pantry', 'freezer'].includes(location)) {
       where.location = location
@@ -64,8 +52,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  let db = null
   try {
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
+
     const body = await request.json()
     let { productId, quantity, location, expirationDate } = body
 
@@ -73,16 +64,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: 'El ID del producto es obligatorio' },
         { status: 400 }
-      )
-    }
-
-    const dbResult = await (await import('@/lib/db')).ensureTables()
-    db = dbResult.db
-
-    if (!db) {
-      return NextResponse.json(
-        { error: 'Base de datos no disponible.' },
-        { status: 503 }
       )
     }
 
@@ -130,6 +111,7 @@ export async function POST(request: NextRequest) {
 
     const item = await db.inventoryItem.create({
       data: {
+        userId,
         productId,
         quantity: quantity ?? 1,
         location: location ?? 'fridge',

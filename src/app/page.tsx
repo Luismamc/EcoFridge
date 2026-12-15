@@ -1,6 +1,9 @@
 'use client'
 
 import React from 'react'
+import { SessionProvider, useSession } from 'next-auth/react'
+import { AuthScreen } from '@/components/auth-screen'
+import { UserBar } from '@/components/user-bar'
 import { AppProvider, useApp } from '@/components/app-context'
 import { BottomNav } from '@/components/bottom-nav'
 import { DashboardView } from '@/components/views/dashboard-view'
@@ -38,6 +41,7 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
+      <UserBar />
       {/* Main Content */}
       <main className="flex-1 pb-20 max-w-lg mx-auto w-full">
         <AnimatePresence mode="wait">
@@ -69,10 +73,33 @@ function AppContent() {
   )
 }
 
-export default function Home() {
+function AuthGate() {
+  const { data: session, status } = useSession()
+
+  if (status === 'loading') {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="w-12 h-12 rounded-full border-4 border-green-200 border-t-green-600 animate-spin" />
+      </div>
+    )
+  }
+
+  if (status === 'unauthenticated' || !session?.user?.id) {
+    return <AuthScreen />
+  }
+
+  // key: al cambiar de usuario se reinicia todo el estado de la app
   return (
-    <AppProvider>
+    <AppProvider key={session.user.id}>
       <AppContent />
     </AppProvider>
+  )
+}
+
+export default function Home() {
+  return (
+    <SessionProvider>
+      <AuthGate />
+    </SessionProvider>
   )
 }

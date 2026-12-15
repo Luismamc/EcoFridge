@@ -1,32 +1,18 @@
 // Consumption log history API
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 export async function GET(request: NextRequest) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json([])
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { searchParams } = new URL(request.url)
     const from = searchParams.get('from')
     const to = searchParams.get('to')
 
-    const where: Record<string, unknown> = {}
+    const where: Record<string, unknown> = { userId }
 
     if (from || to) {
       where.consumedAt = {}

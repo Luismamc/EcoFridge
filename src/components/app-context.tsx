@@ -2,6 +2,12 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { toast } from 'sonner'
+import { signOut } from 'next-auth/react'
+
+// Si la sesión ha caducado, la API responde 401: volvemos a la pantalla de login
+function handleUnauthorized(res: Response) {
+  if (res.status === 401) signOut({ redirect: false })
+}
 
 // Types
 export interface Product {
@@ -97,6 +103,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshInventory = useCallback(async () => {
     try {
       const res = await fetch('/api/inventory')
+      handleUnauthorized(res)
       if (res.ok) {
         const data = await res.json()
         setInventory(data)
@@ -109,6 +116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshConsumptionLogs = useCallback(async () => {
     try {
       const res = await fetch('/api/consumption')
+      handleUnauthorized(res)
       if (res.ok) {
         const data = await res.json()
         setConsumptionLogs(data)
@@ -121,6 +129,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshWasteLogs = useCallback(async () => {
     try {
       const res = await fetch('/api/waste')
+      handleUnauthorized(res)
       if (res.ok) {
         const data = await res.json()
         setWasteLogs(data)
@@ -133,6 +142,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshAlerts = useCallback(async () => {
     try {
       const res = await fetch('/api/alerts')
+      handleUnauthorized(res)
       if (res.ok) {
         const data = await res.json()
         setAlerts(data)

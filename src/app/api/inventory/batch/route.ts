@@ -1,18 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 interface BatchItem {
   productId: string
@@ -23,13 +10,9 @@ interface BatchItem {
 
 export async function POST(request: NextRequest) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json(
-        { error: 'Base de datos no disponible' },
-        { status: 503 }
-      )
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const body = await request.json()
     const { items } = body as { items: BatchItem[] }
@@ -41,7 +24,18 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const results = []
+    type BatchResult =
+      | { success: false; error: string }
+      | {
+          success: true
+          id: string
+          productId: string
+          product: unknown
+          quantity: number
+          location: string
+          expirationDate: string | null
+        }
+    const results: BatchResult[] = []
 
     for (const item of items) {
       try {
@@ -69,7 +63,8 @@ export async function POST(request: NextRequest) {
 
         const inventoryItem = await db.inventoryItem.create({
           data: {
-            productId: item.productId,
+            userId,
+            productId,
             quantity: item.quantity || 1,
             location: item.location || 'fridge',
             expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,

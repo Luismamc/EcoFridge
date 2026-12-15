@@ -1,18 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 function formatMonth(monthKey: string): string {
   const [year, month] = monthKey.split('-')
@@ -26,16 +13,15 @@ function formatDate(d: string) {
 
 export async function GET(request: NextRequest) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json({ error: 'Base de datos no disponible' }, { status: 503 })
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { searchParams } = new URL(request.url)
     const from = searchParams.get('from') || new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0]
     const to = searchParams.get('to') || new Date().toISOString().split('T')[0]
 
-    const consumptionWhere: Record<string, unknown> = {}
+    const consumptionWhere: Record<string, unknown> = { userId }
     if (from || to) {
       consumptionWhere.consumedAt = {}
       if (from) (consumptionWhere.consumedAt as Record<string, unknown>).gte = new Date(from + 'T00:00:00.000Z')
@@ -59,7 +45,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    const wasteWhere: Record<string, unknown> = {}
+    const wasteWhere: Record<string, unknown> = { userId }
     if (from || to) {
       wasteWhere.discardedAt = {}
       if (from) (wasteWhere.discardedAt as Record<string, unknown>).gte = new Date(from + 'T00:00:00.000Z')
@@ -73,7 +59,7 @@ export async function GET(request: NextRequest) {
 
     const totalWasted = wasteLogs.reduce((sum, log) => sum + log.quantity, 0)
 
-    const totalInventory = await db.inventoryItem.count({ where: { consumed: false } })
+    const totalInventory = await db.inventoryItem.count({ where: { userId, consumed: false } })
 
     const totalProcessed = totalConsumed + totalWasted
     const efficiencyRate = totalProcessed > 0 ? Math.round((totalConsumed / totalProcessed) * 1000) / 10 : 100

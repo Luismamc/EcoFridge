@@ -1,31 +1,18 @@
 import { NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 export async function GET() {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json([])
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const now = new Date()
     const twoDaysFromNow = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000)
 
     const alertItems = await db.inventoryItem.findMany({
       where: {
+        userId,
         consumed: false,
         expirationDate: {
           lte: twoDaysFromNow,

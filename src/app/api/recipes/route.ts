@@ -1,22 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import ZAI from 'z-ai-web-dev-sdk'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
+import { askClaude, parseJsonResponse, claudeErrorToResponse } from '@/lib/claude'
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db } = auth
     const body = await request.json()
     const { ingredients } = body as { ingredients: string[] }
 
@@ -29,8 +19,6 @@ export async function POST(request: NextRequest) {
 
     const sortedIngredients = [...ingredients].sort()
     const cacheKey = JSON.stringify(sortedIngredients)
-
-    const db = await getDb()
 
     // Check cache first (only if DB is available)
     if (db) {
@@ -57,8 +45,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Call AI to generate recipes
-    const zai = await ZAI.create()
+    // Call Claude to generate recipes
 
     const systemPrompt = `Eres un chef experto en cocina que ayuda a reducir el desperdicio de alimentos.
 Genera entre 3 y 5 recetas creativas y prácticas usando los ingredientes disponibles que se te proporcionen.
@@ -80,15 +67,11 @@ IMPORTANTE: Responde SOLO con el JSON, sin texto adicional, sin bloques de códi
     const userPrompt = `Tengo estos ingredientes disponibles en mi refrigerador/despensa: ${sortedIngredients.join(', ')}. 
 Genera recetas que pueda preparar con estos ingredientes. Si hace falta algún ingrediente adicional, inclúyelo en la lista de ingredientes de la receta.`
 
-    const completion = await zai.chat.completions.create({
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature: 0.7,
+    const content = await askClaude({
+      system: systemPrompt,
+      content: userPrompt,
+      effort: 'medium',
     })
-
-    const content = completion.choices[0]?.message?.content
     if (!content) {
       return NextResponse.json(
         { error: 'No se pudieron generar las recetas' },
@@ -96,17 +79,9 @@ Genera recetas que pueda preparar con estos ingredientes. Si hace falta algún i
       )
     }
 
-    let cleanedContent = content.trim()
-    if (cleanedContent.startsWith('```')) {
-      cleanedContent = cleanedContent
-        .replace(/^```(?:json)?\n?/, '')
-        .replace(/\n?```$/, '')
-        .trim()
-    }
-
     let recipes: unknown[]
     try {
-      const parsed = JSON.parse(cleanedContent)
+      const parsed = parseJsonResponse<{ recipes?: unknown[] }>(content)
       recipes = parsed.recipes || [parsed]
     } catch {
       return NextResponse.json(
@@ -144,6 +119,10 @@ Genera recetas que pueda preparar con estos ingredientes. Si hace falta algún i
     return NextResponse.json(normalizedRecipes)
   } catch (error) {
     console.error('Error al generar recetas:', error)
+    const aiError = claudeErrorToResponse(error)
+    if (aiError) {
+      return NextResponse.json({ error: aiError.error }, { status: aiError.status })
+    }
     return NextResponse.json(
       { error: 'Error interno del servidor al generar recetas' },
       { status: 500 }

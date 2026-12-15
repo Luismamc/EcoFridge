@@ -1,49 +1,53 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import { timingSafeEqual } from 'crypto'
+import { getDb, getDbInfo } from '@/lib/db'
 
-export async function GET() {
+// Diagnóstico de la conexión. No devuelve datos de ningún usuario.
+// Solo responde si DEBUG_TOKEN está definido en el servidor y la petición
+// envía la cabecera `Authorization: Bearer <DEBUG_TOKEN>`. En cualquier otro
+// caso devuelve 404, como si no existiera.
+function isAuthorized(request: NextRequest): boolean {
+  const expected = process.env.DEBUG_TOKEN
+  if (!expected) return false
+
+  const header = request.headers.get('authorization') ?? ''
+  const provided = header.startsWith('Bearer ') ? header.slice(7) : ''
+
+  const a = Buffer.from(provided)
+  const b = Buffer.from(expected)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+export async function GET(request: NextRequest) {
+  if (!isAuthorized(request)) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  }
+
   const info: Record<string, string> = {
     tursoUrl: process.env.TURSO_DATABASE_URL ? '✅ Configurada' : '❌ NO configurada',
     tursoToken: process.env.TURSO_AUTH_TOKEN ? '✅ Configurado' : '❌ NO configurado',
+    nextAuthSecret: process.env.NEXTAUTH_SECRET ? '✅ Configurado' : '❌ NO configurado',
     nodeEnv: process.env.NODE_ENV || 'unknown',
     vercel: process.env.VERCEL ? 'yes' : 'no',
-    databaseUrl: process.env.DATABASE_URL || 'NOT SET',
   }
+
+  const dbInfo = getDbInfo()
+  info.storage = dbInfo.usingTurso
+    ? '✅ Turso (PERMANENTE)'
+    : dbInfo.storage === 'sqlite-local'
+      ? 'ℹ️ SQLite local (desarrollo)'
+      : '❌ Sin base de datos configurada'
 
   try {
-    const { ensureTables, getDbInfo } = await import('@/lib/db')
-
-    // Show connection config
-    const dbInfo = getDbInfo()
-    info.dbInfo = JSON.stringify(dbInfo)
-
-    // Create tables and test connection
-    const result = await ensureTables()
-    if (result.error) {
-      info.dbStatus = `❌ Error: ${result.error}`
-    } else {
-      info.dbStatus = '✅ Conectada y tablas listas'
-
-      // Test real read/write by counting records
-      const db = result.db
-      const productCount = await db.product.count()
-      const inventoryCount = await db.inventoryItem.count()
-      const consumptionCount = await db.consumptionLog.count()
-      const wasteCount = await db.wasteLog.count()
-
-      info.productCount = String(productCount)
-      info.inventoryCount = String(inventoryCount)
-      info.consumptionCount = String(consumptionCount)
-      info.wasteCount = String(wasteCount)
-
-      if (dbInfo.usingTurso) {
-        info.storage = '✅ Turso (PERMANENTE)'
-      } else {
-        info.storage = '⚠️ SQLite local /tmp (EFÍMERO - datos se pierden)'
-      }
-    }
-  } catch (error: any) {
-    info.dbStatus = `❌ ${error?.message || String(error)}`
+    const db = await getDb()
+    await db.user.count()
+    info.dbStatus = '✅ Conectada y migraciones aplicadas'
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error)
+    info.dbStatus = /no such table/i.test(msg)
+      ? '❌ Faltan migraciones: ejecuta "npm run db:migrate:deploy"'
+      : `❌ ${msg}`
   }
 
-  return NextResponse.json(info)
+  return NextResponse.json(info, { headers: { 'Cache-Control': 'no-store' } })
 }

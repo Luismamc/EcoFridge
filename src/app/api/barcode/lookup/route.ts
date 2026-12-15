@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { requireUser } from '@/lib/session'
 
 interface OpenFoodFactsProduct {
   code: string
@@ -23,22 +24,11 @@ interface OpenFoodFactsResponse {
   product?: OpenFoodFactsProduct
 }
 
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
-
 export async function GET(request: NextRequest) {
   try {
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db } = auth
     const { searchParams } = new URL(request.url)
     const barcode = searchParams.get('barcode')
 
@@ -50,7 +40,6 @@ export async function GET(request: NextRequest) {
     }
 
     // Try to get from local database first
-    const db = await getDb()
     if (db) {
       try {
         const existingProduct = await db.product.findUnique({
@@ -163,6 +152,9 @@ export async function GET(request: NextRequest) {
 // POST: Create a manual product
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db } = auth
     const body = await request.json()
     const { barcode, name, brand, category } = body
 
@@ -174,7 +166,6 @@ export async function POST(request: NextRequest) {
     }
 
     // Try to save to database
-    const db = await getDb()
     if (db) {
       try {
         const existing = await db.product.findUnique({

@@ -7,6 +7,19 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model User {
+  id              String           @id @default(cuid())
+  email           String           @unique
+  name            String?
+  passwordHash    String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  inventory       InventoryItem[]
+  consumptionLogs ConsumptionLog[]
+  wasteLogs       WasteLog[]
+}
+
+// Catálogo compartido (datos de Open Food Facts), igual para todos los usuarios
 model Product {
   id             String          @id @default(cuid())
   barcode        String          @unique
@@ -27,6 +40,8 @@ model Product {
 }
 
 model InventoryItem {
+  userId        String?  // null solo en datos antiguos sin asignar
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   id            String   @id @default(cuid())
   productId     String
   product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -40,9 +55,14 @@ model InventoryItem {
   recipeName    String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@index([productId])
 }
 
 model ConsumptionLog {
+  userId        String?  // null solo en datos antiguos sin asignar
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   id            String   @id @default(cuid())
   productId     String
   product       Product  @relation(fields: [productId], references: [id])
@@ -52,9 +72,14 @@ model ConsumptionLog {
   notes         String?
   consumedAt    DateTime @default(now())
   createdAt     DateTime @default(now())
+
+  @@index([userId])
+  @@index([productId])
 }
 
 model WasteLog {
+  userId        String?  // null solo en datos antiguos sin asignar
+  user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
   id          String   @id @default(cuid())
   productId   String
   product     Product  @relation(fields: [productId], references: [id])
@@ -63,6 +88,9 @@ model WasteLog {
   notes       String?
   discardedAt DateTime @default(now())
   createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([productId])
 }
 
 model RecipeCache {

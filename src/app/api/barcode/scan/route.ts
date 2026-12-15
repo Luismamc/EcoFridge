@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import ZAI from 'z-ai-web-dev-sdk'
+import { requireUser } from '@/lib/session'
+import { askClaude, imageBlockFromBase64, claudeErrorToResponse } from '@/lib/claude'
 
 /**
  * POST /api/barcode/scan
  * Recibe una imagen base64 (ya comprimida por el cliente),
- * usa IA (VLM) para leer el número del código de barras,
+ * usa Claude (vision) para leer el número del código de barras,
  * y devuelve el número para buscarlo.
  */
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
     const body = await request.json()
     const { imageBase64 } = body as { imageBase64: string }
 
@@ -28,41 +31,23 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const zai = await ZAI.create()
-
-    const completion = await zai.chat.completions.create({
-      messages: [
-        {
-          role: 'system',
-          content: `Eres un experto en lectura de codigos de barras. Tu UNICA tarea es encontrar y extraer numeros de codigos de barras de imagenes.
+    const content = await askClaude({
+      system: `Eres un experto en lectura de codigos de barras. Tu UNICA tarea es encontrar y extraer numeros de codigos de barras de imagenes.
 Responde SOLO con el numero del codigo de barras, sin espacios, guiones ni puntos.
 Los formatos mas comunes son EAN-13 (13 digitos), EAN-8 (8 digitos), UPC-A (12 digitos).
 Si no ves claramente un codigo de barras, responde exactamente: NO_BARCODE
 No expliques nada. Solo el numero o NO_BARCODE.`,
-        },
+      content: [
+        imageBlockFromBase64(imageBase64),
         {
-          role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: 'Examina esta imagen con atencion. Busca un codigo de barras formado por lineas verticales con numeros debajo. Extrae SOLO los numeros del codigo. Si no hay codigo de barras visible, responde NO_BARCODE.',
-            },
-            {
-              type: 'image_url',
-              image_url: {
-                url: imageBase64.startsWith('data:')
-                  ? imageBase64
-                  : `data:image/jpeg;base64,${imageBase64}`,
-              },
-            },
-          ],
+          type: 'text',
+          text: 'Examina esta imagen con atencion. Busca un codigo de barras formado por lineas verticales con numeros debajo. Extrae SOLO los numeros del codigo. Si no hay codigo de barras visible, responde NO_BARCODE.',
         },
       ],
-      temperature: 0.0,
-      max_tokens: 20,
+      // Thinking counts toward max_tokens, so leave room beyond the short answer
+      maxTokens: 4000,
+      effort: 'low',
     })
-
-    const content = completion.choices[0]?.message?.content?.trim()
 
     if (!content || content.toUpperCase() === 'NO_BARCODE') {
       return NextResponse.json(
@@ -96,19 +81,9 @@ No expliques nada. Solo el numero o NO_BARCODE.`,
   } catch (error: any) {
     console.error('Error al escanear codigo de barras:', error?.message || error)
     
-    // Provide specific error messages
-    if (error?.message?.includes('timeout') || error?.message?.includes('Timeout')) {
-      return NextResponse.json(
-        { error: 'La peticion tardo demasiado. Intenta de nuevo o escribe el codigo manualmente.' },
-        { status: 504 }
-      )
-    }
-    
-    if (error?.message?.includes('fetch') || error?.message?.includes('network')) {
-      return NextResponse.json(
-        { error: 'Error de conexion con el servicio de IA. Escribe el codigo manualmente.' },
-        { status: 503 }
-      )
+    const aiError = claudeErrorToResponse(error)
+    if (aiError) {
+      return NextResponse.json({ error: aiError.error }, { status: aiError.status })
     }
 
     return NextResponse.json(

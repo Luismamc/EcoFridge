@@ -175,7 +175,7 @@ export function ScannerView() {
           toast.error('Error al crear el producto')
           return
         }
-      } else if (productId.startsWith('off-') || productId.startsWith('manual-')) {
+      } else if (product && (productId.startsWith('off-') || productId.startsWith('manual-'))) {
         // Virtual product (from Open Food Facts or manual) — send full data so
         // the inventory API can create it in the DB if needed
         productDataPayload = {

@@ -1,50 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
-
-async function getDb() {
-  try {
-    const { ensureTables } = await import('@/lib/db')
-    const result = await ensureTables()
-    if (result.error) {
-      console.error('DB table error:', result.error)
-    }
-    return result.db
-  } catch (error: any) {
-    console.error('Failed to initialize database:', error?.message || error)
-    return null
-  }
-}
+import { requireUser } from '@/lib/session'
 
 export async function GET(request: NextRequest) {
   try {
-    const db = await getDb()
-    if (!db) {
-      return NextResponse.json({
-        totalInInventory: 0,
-        totalConsumed: 0,
-        totalWasted: 0,
-        itemsExpiringSoon: 0,
-        consumedByType: {},
-        consumedByRecipe: {},
-        consumedByCategory: {},
-        wasteByCategory: {},
-        wasteByReason: {},
-        monthlyTrends: [],
-        efficiencyRate: 100,
-      })
-    }
+    const auth = await requireUser()
+    if (!auth.ok) return auth.response
+    const { db, userId } = auth
 
     const { searchParams } = new URL(request.url)
     const from = searchParams.get('from')
     const to = searchParams.get('to')
 
-    const wasteWhere: Record<string, unknown> = {}
+    const wasteWhere: Record<string, unknown> = { userId }
     if (from || to) {
       wasteWhere.discardedAt = {}
       if (from) (wasteWhere.discardedAt as Record<string, unknown>).gte = new Date(from + 'T00:00:00.000Z')
       if (to) (wasteWhere.discardedAt as Record<string, unknown>).lte = new Date(to + 'T23:59:59.999Z')
     }
 
-    const consumptionWhere: Record<string, unknown> = {}
+    const consumptionWhere: Record<string, unknown> = { userId }
     if (from || to) {
       consumptionWhere.consumedAt = {}
       if (from) (consumptionWhere.consumedAt as Record<string, unknown>).gte = new Date(from + 'T00:00:00.000Z')
@@ -52,7 +26,7 @@ export async function GET(request: NextRequest) {
     }
 
     const totalInventory = await db.inventoryItem.count({
-      where: { consumed: false },
+      where: { userId, consumed: false },
     })
 
     const consumptionLogs = await db.consumptionLog.findMany({
@@ -85,6 +59,7 @@ export async function GET(request: NextRequest) {
     const twoDaysFromNow = new Date(now.getTime() + 2 * 24 * 60 * 60 * 1000)
     const expiredAndExpiring = await db.inventoryItem.count({
       where: {
+        userId,
         consumed: false,
         expirationDate: {
           lte: twoDaysFromNow,
